@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MeshCom | Disaster Management</title>
+  
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <style>
+    /* --- COLOR PALETTE & VARIABLES --- */
+    :root {
+      --bg-base: #0f172a;        
+      --bg-panel: #1e293b;       
+      --bg-card: #334155;        
+      --text-main: #f8fafc;      
+      --text-muted: #94a3b8;     
+      --border-color: #334155;
+      
+      --accent-blue: #3b82f6;
+      --accent-blue-hover: #2563eb;
+      --status-ok: #10b981;      
+      --status-warn: #f59e0b;    
+      --status-danger: #ef4444;  
+      --status-offline: #64748b; 
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; background: var(--bg-base); color: var(--text-main); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* --- TOP NAVIGATION BAR --- */
+    .navbar {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border-color);
+      padding: 16px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+      z-index: 10;
+    }
+    
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: 0.5px; }
+    .brand-icon { color: var(--accent-blue); font-size: 1.5rem; }
+    
+    .system-status {
+      display: flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--status-ok);
+      background: rgba(16, 185, 129, 0.1); padding: 6px 12px; border-radius: 9999px; border: 1px solid rgba(16, 185, 129, 0.2);
+    }
+
+    .nav-actions { display: flex; gap: 12px; }
+    
+    .btn {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--bg-card); color: var(--text-main);
+      border: 1px solid var(--border-color);
+      padding: 8px 16px; border-radius: 6px;
+      font-size: 0.875rem; font-weight: 500; cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .btn:hover { background: #475569; }
+    .btn-primary { background: var(--accent-blue); border-color: var(--accent-blue); }
+    .btn-primary:hover { background: var(--accent-blue-hover); border-color: var(--accent-blue-hover); }
+    .btn-danger { background: var(--status-danger); border-color: var(--status-danger); color: white; display: none; }
+    .btn-danger.active { display: flex; animation: pulse-bg 1.5s infinite; }
+
+    /* --- MAIN LAYOUT GRID --- */
+    .main-content {
+      display: grid;
+      grid-template-columns: 1fr 400px;
+      grid-template-rows: 1fr 300px;
+      gap: 24px; padding: 24px; flex-grow: 1; overflow: hidden;
+    }
+
+    .panel {
+      background: var(--bg-panel); border: 1px solid var(--border-color);
+      border-radius: 12px; display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    }
+    
+    .panel-header {
+      padding: 16px 20px; border-bottom: 1px solid var(--border-color);
+      font-size: 0.875rem; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: 0.5px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+
+    /* --- MAP SECTION --- */
+    .map-container { grid-column: 1 / 2; grid-row: 1 / 2; position: relative; }
+    #map { height: 100%; width: 100%; z-index: 1; }
+    
+    .marker-pin {
+      width: 16px; height: 16px; border-radius: 50%;
+      border: 2px solid #fff; box-shadow: 0 0 10px rgba(0,0,0,0.5);
+    }
+    .pin-online { background-color: var(--status-ok); }
+    .pin-offline { background-color: var(--status-offline); }
+    .pin-danger { background-color: var(--status-danger); animation: pulse-marker 1s infinite; }
+
+    /* --- NODE LIST SECTION --- */
+    .nodes-container { grid-column: 2 / 3; grid-row: 1 / 3; overflow-y: auto; padding: 20px; }
+    .nodes-container::-webkit-scrollbar { width: 6px; }
+    .nodes-container::-webkit-scrollbar-thumb { background: var(--bg-card); border-radius: 3px; }
+
+    .node-card {
+      background: var(--bg-base); border: 1px solid var(--border-color);
+      border-radius: 10px; padding: 16px; margin-bottom: 16px;
+      transition: transform 0.2s;
+    }
+    
+    .node-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .node-name { font-size: 1.125rem; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+    .badge-ok { background: rgba(16, 185, 129, 0.1); color: var(--status-ok); border: 1px solid rgba(16, 185, 129, 0.2); }
+    .badge-offline { background: rgba(100, 116, 139, 0.1); color: var(--status-offline); border: 1px solid rgba(100, 116, 139, 0.2); }
+    .badge-danger { background: rgba(239, 68, 68, 0.1); color: var(--status-danger); border: 1px solid rgba(239, 68, 68, 0.2); animation: pulse-text 1.5s infinite;}
+
+    .metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .metric-item { display: flex; align-items: center; gap: 10px; }
+    .metric-icon { width: 20px; color: var(--text-muted); text-align: center; }
+    .metric-data { display: flex; flex-direction: column; }
+    .metric-label { font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .metric-value { font-size: 0.875rem; font-weight: 500; }
+
+    .alert-banner {
+      margin-top: 16px; padding: 10px; border-radius: 6px;
+      background: rgba(239, 68, 68, 0.1); border-left: 3px solid var(--status-danger);
+      font-size: 0.875rem; color: #fca5a5; font-weight: 500;
+    }
+
+    /* --- ROUTING LOG SECTION --- */
+    .logs-container { grid-column: 1 / 2; grid-row: 2 / 3; }
+    .log-scroll { overflow-y: auto; padding: 12px; height: 100%; font-family: 'Consolas', monospace; font-size: 0.85rem; }
+    
+    .log-row { padding: 8px 12px; border-radius: 6px; margin-bottom: 4px; display: flex; align-items: center; gap: 12px; }
+    .log-row:nth-child(odd) { background: rgba(255,255,255,0.02); }
+    .log-time { color: var(--text-muted); }
+    .log-node { color: var(--accent-blue); font-weight: bold; width: 80px; }
+    
+    .tag { padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: bold; border: 1px solid; }
+    .tag-sys { color: var(--status-ok); border-color: rgba(16,185,129,0.3); }
+    .tag-data { color: var(--text-main); border-color: var(--border-color); }
+    .tag-err { color: var(--status-danger); border-color: rgba(239,68,68,0.3); }
+
+    .empty-state { text-align: center; color: var(--text-muted); padding: 40px; font-style: italic; }
+
+    /* Animations */
+    @keyframes pulse-marker { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+    @keyframes pulse-bg { 0% { opacity: 1; } 50% { opacity: 0.8; } 100% { opacity: 1; } }
+    @keyframes pulse-text { 0% { color: var(--status-danger); } 50% { color: #fca5a5; } 100% { color: var(--status-danger); } }
+  </style>
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="brand">
+      <i class="fa-solid fa-satellite-dish brand-icon"></i>
+      <h1>MeshCom Console</h1>
+      <div class="system-status"><i class="fa-solid fa-circle-check"></i> AES-128 Secured</div>
+    </div>
+    <div class="nav-actions">
+      <button id="clear-alarm-btn" class="btn btn-danger" onclick="muteAlarm()" aria-label="Mute Alarm">
+        <i class="fa-solid fa-bell-slash"></i> Mute Alarm
+      </button>
+      <button id="audio-btn" class="btn" onclick="enableAudio()" aria-label="Enable Audio">
+        <i class="fa-solid fa-volume-high"></i> Enable Audio
+      </button>
+      <button class="btn btn-primary" onclick="window.location.href='/api/download_csv'" aria-label="Export Logs">
+        <i class="fa-solid fa-download"></i> Export Logs
+      </button>
+    </div>
+  </header>
+
+  <div class="main-content">
+    
+    <div class="panel map-container">
+      <div class="panel-header">
+        <span><i class="fa-solid fa-map-location-dot"></i> Topology Map</span>
+        <button class="btn" style="padding: 4px 10px; font-size: 12px;" onclick="recenterMap()">Recenter</button>
+      </div>
+      <div id="map"></div>
+    </div>
+
+    <div class="panel nodes-container" id="node-list">
+      <div class="empty-state">Waiting for mesh synchronization...</div>
+    </div>
+
+    <div class="panel logs-container">
+      <div class="panel-header"><span><i class="fa-solid fa-network-wired"></i> Live Event Stream</span></div>
+      <div class="log-scroll" id="msg-log">
+        <div class="empty-state">Listening to gateway...</div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // --- UTILITIES ---
+    // Prevent DOM XSS Injection
+    function escapeHTML(str) {
+      if(str === null || str === undefined) return '';
+      return String(str).replace(/[&<>'"]/g, 
+        tag => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            "'": '&#39;',
+            '"': '&quot;'
+          }[tag] || tag)
+      );
+    }
+
+    // --- MAP INITIALIZATION ---
+    const map = L.map('map').setView([30.316542, 78.032215], 16); 
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; <a href="https://carto.com/">CartoDB</a>',
+      subdomains: 'abcd', maxZoom: 20
+    }).addTo(map);
+    
+    const nodeMarkers = {}; 
+    let firstLock = true; 
+
+    // --- AUDIO & ALARM LOGIC ---
+    let audioEnabled = false;
+    let isEmergencyActive = false;
+    let currentAlertText = "";
+    let voiceInterval = null; 
+    let audioCtx = null;
+
+    function initAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function enableAudio() {
+      initAudioContext();
+      audioEnabled = true;
+      const btn = document.getElementById('audio-btn');
+      btn.style.color = 'var(--status-ok)';
+      btn.style.borderColor = 'var(--status-ok)';
+      btn.innerHTML = '<i class="fa-solid fa-volume-high"></i> Audio Active';
+      playSiren(0.3);
+      setTimeout(() => { speakText("Mesh system synchronized."); }, 400);
+    }
+
+    function speakText(text) {
+      if (!audioEnabled || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel(); 
+      setTimeout(() => {
+        const msg = new SpeechSynthesisUtterance(text);
+        msg.rate = 0.95; msg.pitch = 1.0; msg.volume = 1.0; 
+        window.speechSynthesis.speak(msg);
+      }, 100);
+    }
+
+    function playSiren(duration = 1.2) {
+      if (!audioEnabled || !audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain); 
+        gain.connect(audioCtx.destination);
+        osc.type = 'sawtooth'; 
+        osc.frequency.setValueAtTime(700, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(1300, audioCtx.currentTime + (duration/2)); 
+        osc.frequency.linearRampToValueAtTime(700, audioCtx.currentTime + duration);      
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        osc.start(); 
+        osc.stop(audioCtx.currentTime + duration);
+      } catch(e) { console.error("Audio Playback Error:", e); }
+    }
+
+    function startEmergencyLoop(alertText) {
+      currentAlertText = alertText;
+      if (isEmergencyActive) return; 
+      isEmergencyActive = true;
+      document.getElementById('clear-alarm-btn').classList.add('active');
+      playSiren(1.5);
+      setTimeout(() => { speakText(currentAlertText); }, 1500);
+      
+      voiceInterval = setInterval(() => {
+        if (isEmergencyActive && audioEnabled) {
+          playSiren(1.5); 
+          setTimeout(() => { speakText(currentAlertText); }, 1500);
+        }
+      }, 8000); 
+    }
+
+    function stopEmergencyLoop() {
+      isEmergencyActive = false;
+      if (voiceInterval) { 
+        clearInterval(voiceInterval); 
+        voiceInterval = null; 
+      }
+      document.getElementById('clear-alarm-btn').classList.remove('active');
+      if('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function muteAlarm() {
+       stopEmergencyLoop();
+       speakText("Alarm muted manually.");
+    }
+
+    function recenterMap() {
+      const bounds = [];
+      for (const id in nodeMarkers) {
+        bounds.push(nodeMarkers[id].getLatLng());
+      }
+      if (bounds.length > 0) {
+        map.fitBounds(bounds, { maxZoom: 17, padding: [40, 40] });
+      }
+    }
+
+    // --- DOM UPDATES ---
+    function updateMap(nodes) {
+      let networkHasEmergency = false; 
+      let combinedAlertMsg = "";
+
+      for (const id in nodes) {
+        const n = nodes[id];
+        if (!n.LAT || !n.LNG || n.LAT === "--") continue;
+        
+        const stateClass = n.status === 'offline' ? 'pin-offline' : (n.alert !== 'NONE' ? 'pin-danger' : 'pin-online');
+        const icon = L.divIcon({ html: `<div class="marker-pin ${stateClass}"></div>`, className: '', iconSize: [16,16], iconAnchor: [8,8] });
+
+        if (nodeMarkers[id]) { 
+          nodeMarkers[id].setLatLng([n.LAT, n.LNG]); 
+          nodeMarkers[id].setIcon(icon); 
+        } else { 
+          nodeMarkers[id] = L.marker([n.LAT, n.LNG], {icon: icon}).addTo(map); 
+          if(firstLock) { recenterMap(); firstLock = false; } 
+        }
+
+        if (n.alert !== 'NONE' && n.status === 'online') {
+           networkHasEmergency = true; 
+           if (n.alert.includes("MANUAL")) combinedAlertMsg = "Manual evacuation alert on " + escapeHTML(id);
+           else if (n.alert.includes("FLOOD") && !combinedAlertMsg.includes("Manual")) combinedAlertMsg = "Critical flood threat detected at " + escapeHTML(id);
+        } else if (n.status === 'offline' && n.alert.includes("DIAGNOSIS")) {
+           if(n.alert !== currentAlertText) { speakText(n.alert); currentAlertText = n.alert; }
+        }
+      }
+
+      if (networkHasEmergency && combinedAlertMsg !== "") startEmergencyLoop(combinedAlertMsg);
+      else if (isEmergencyActive) { stopEmergencyLoop(); speakText("Network threat cleared."); }
+    }
+
+    function updateNodeList(nodes) {
+      let html = '';
+      for (const id in nodes) {
+        const n = nodes[id];
+        const isOffline = n.status === 'offline';
+        const hasAlert = n.alert !== 'NONE' && !n.alert.includes("DIAGNOSIS");
+        
+        const badgeCls = isOffline ? 'badge-offline' : (hasAlert ? 'badge-danger' : 'badge-ok');
+        const statusTxt = isOffline ? 'Offline' : (hasAlert ? 'Alert' : 'Online');
+        const nodeIDSafe = escapeHTML(id);
+
+        html += `
+          <div class="node-card" style="${isOffline ? 'opacity: 0.6;' : ''} ${hasAlert ? 'border-color: var(--status-danger);' : ''}">
+            <div class="node-header">
+              <div class="node-name"><i class="fa-solid fa-microchip"></i> ${nodeIDSafe}</div>
+              <div class="badge ${badgeCls}">${statusTxt}</div>
+            </div>
+            
+            <div class="metrics-grid">
+              <div class="metric-item">
+                <i class="fa-solid fa-temperature-half metric-icon"></i>
+                <div class="metric-data"><span class="metric-label">Temp</span><span class="metric-value">${escapeHTML(n.TEMP)} °C</span></div>
+              </div>
+              <div class="metric-item">
+                <i class="fa-solid fa-battery-three-quarters metric-icon"></i>
+                <div class="metric-data"><span class="metric-label">Battery</span><span class="metric-value">${escapeHTML(n.BAT)}%</span></div>
+              </div>
+              <div class="metric-item">
+                <i class="fa-solid fa-droplet metric-icon"></i>
+                <div class="metric-data"><span class="metric-label">Soil</span><span class="metric-value">${escapeHTML(n.SOIL)}%</span></div>
+              </div>
+              <div class="metric-item">
+                <i class="fa-solid fa-cloud-showers-heavy metric-icon"></i>
+                <div class="metric-data"><span class="metric-label">Rain</span><span class="metric-value">${escapeHTML(n.RAIN)}%</span></div>
+              </div>
+              <div class="metric-item" style="grid-column: span 2;">
+                <i class="fa-solid fa-location-crosshairs metric-icon"></i>
+                <div class="metric-data"><span class="metric-label">Coordinates</span><span class="metric-value" style="font-family: monospace;">${escapeHTML(n.LAT)}, ${escapeHTML(n.LNG)}</span></div>
+              </div>
+            </div>
+            
+            ${n.alert !== 'NONE' ? `<div class="alert-banner"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHTML(n.alert)}</div>` : ''}
+          </div>`;
+      }
+      document.getElementById('node-list').innerHTML = html || '<div class="empty-state">Waiting for mesh synchronization...</div>';
+    }
+
+    let lastMsgCount = 0;
+    function updateMessages(msgs) {
+      if (msgs.length === 0) return;
+      let html = '';
+      
+      // Iterate backwards to show newest first
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = msgs[i];
+        const safeData = escapeHTML(m.data);
+        const safeNode = escapeHTML(m.node);
+        const safeTime = escapeHTML(m.time);
+        
+        let tag = m.is_alert ? '<span class="tag tag-err">ALRM</span>' : (safeData.includes("Heartbeat") ? '<span class="tag tag-sys">SYNC</span>' : '<span class="tag tag-data">DATA</span>');
+        let color = m.is_alert ? 'color: var(--status-danger);' : '';
+
+        html += `
+          <div class="log-row">
+            <span class="log-time">[${safeTime}]</span>
+            <span class="log-node">${safeNode}</span>
+            ${tag}
+            <span style="flex-grow:1; ${color}">${safeData}</span>
+          </div>`;
+      }
+      
+      const logBox = document.getElementById('msg-log'); 
+      logBox.innerHTML = html;
+      
+      if (msgs.length !== lastMsgCount) { 
+        logBox.scrollTop = 0; 
+        lastMsgCount = msgs.length; 
+      }
+    }
+
+    // --- POLLING LOOP ---
+    async function fetchData() {
+      try {
+        const nodesRes = await fetch('/api/nodes');
+        if(nodesRes.ok) {
+          const nodesData = await nodesRes.json();
+          updateMap(nodesData);
+          updateNodeList(nodesData);
+        }
+        
+        const msgsRes = await fetch('/api/messages');
+        if(msgsRes.ok) {
+          const msgsData = await msgsRes.json();
+          updateMessages(msgsData);
+        }
+      } catch (e) {
+        console.warn("API Unreachable, waiting for backend...");
+      }
+    }
+    
+    // Start interval loop
+    setInterval(fetchData, 2000); 
+    fetchData();
+  </script>
+</body>
+</html>
