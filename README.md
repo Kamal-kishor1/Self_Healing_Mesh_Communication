@@ -1,105 +1,285 @@
+<div align="center">
+
+<img src="./Images/Self-Healing%20Mesh%20Radio%20Network.png" alt="Self-Healing Mesh Radio Network Banner" width="100%" />
+
 # Self-Healing Mesh Radio Network for Disaster Management
 
-![Complete Hardware Setup](./Images/Image_1.jpeg)
+**Off-grid ESP32 + LoRa (433 MHz) disaster-monitoring mesh with AES-128 GCM encryption, dynamic self-healing routing, NVS-persisted GPS tracking, and a real-time Flask command dashboard.**
 
-## Project Overview
+[![MCU](https://img.shields.io/badge/MCU-ESP32-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://www.espressif.com/)
+[![Radio](https://img.shields.io/badge/Radio-LoRa%20SX1278%20(433MHz)-0078D7?style=for-the-badge)](https://www.semtech.com/lora)
+[![Security](https://img.shields.io/badge/Encryption-AES--128%20GCM-2EA44F?style=for-the-badge&logo=letsencrypt&logoColor=white)](#security-architecture)
+[![Firmware](https://img.shields.io/badge/Firmware-C%2B%2B%20%2F%20Arduino-00979D?style=for-the-badge&logo=arduino&logoColor=white)](#firmware--deployment)
+[![Backend](https://img.shields.io/badge/Backend-Python%20%2F%20Flask-3776AB?style=for-the-badge&logo=flask&logoColor=white)](#web-command-dashboard)
+[![Map](https://img.shields.io/badge/Mapping-Leaflet.js-199900?style=for-the-badge&logo=leaflet&logoColor=white)](#web-command-dashboard)
 
-Communication networks are frequently disrupted during natural disasters like floods, earthquakes, and landslides[cite: 7]. Conventional systems rely on centralized infrastructure, which is highly vulnerable during such events[cite: 7]. To overcome this, this project introduces a Self-Healing Mesh Radio Network built on ESP32 microcontrollers and LoRa technology[cite: 7]. 
+[Overview](#-project-overview) •
+[Architecture](#-system-architecture) •
+[Protocol](#-mesh-protocol--routing) •
+[Hardware](#-hardware--pinout) •
+[Dashboard](#-web-command-dashboard) •
+[Quick Start](#-getting-started) •
+[Gallery](#-hardware-gallery)
 
-The system utilizes multiple decentralized wireless nodes that function as both communication endpoints and relays[cite: 7]. The network features self-healing capabilities, allowing it to automatically identify alternative communication routes if a node fails, ensuring uninterrupted connectivity[cite: 7]. 
-
----
-
-## Key Features
-
-*   **Decentralized Architecture:** Nodes exchange information independently without relying on cellular towers or a central hub[cite: 7].
-*   **Self-Healing Routing:** The network automatically reroutes messages when a node fails or communication paths are interrupted[cite: 7].
-*   **Long-Range Communication:** LoRa technology enables data transmission over several kilometers while consuming minimal power[cite: 7].
-*   **Secure Data Transmission:** Environmental data and locations are encrypted using AES-128 to ensure confidentiality[cite: 7].
-*   **Environmental Monitoring:** Nodes continuously monitor temperature, rainfall, and soil moisture to aid in disaster prediction[cite: 7].
-*   **Real-Time Tracking:** GPS modules provide accurate location tracking for emergency response[cite: 7].
-
----
-
-## System Architecture
-
-The architecture consists of multiple interconnected nodes communicating via a LoRa mesh network[cite: 7]. 
-
-*   **Sensing Unit:** Collects data from environmental sensors[cite: 7].
-*   **Processing Unit:** An ESP32 microcontroller manages routing decisions, data collection, and system operations[cite: 7].
-*   **Communication Unit:** LoRa transceivers enable multi-hop wireless communication[cite: 7].
-*   **Location Tracking Unit:** A GPS module embeds geographic coordinates into data packets[cite: 7].
-*   **Gateway & Monitoring Unit:** A gateway node forwards mesh data to a cloud server, where it is visualized on a real-time web dashboard[cite: 7].
-
-![Network Gateway and Nodes](./Images/image_2.jpeg)
+</div>
 
 ---
 
-## Hardware Components
+##  Project Overview
 
-| Component | Function within System |
+Natural disasters such as floods, landslides, earthquakes, and forest fires frequently destroy cellular towers, power grids, and internet backhaul. This project implements a decentralized, infrastructure-independent **Self-Healing Mesh Radio Network** built on **ESP32** microcontrollers and **Ai-Thinker Ra-02 (SX1278)** LoRa transceivers.
+
+Each field node operates simultaneously as an environmental sensor station, GPS tracker, manual SOS beacon, and multi-hop wireless relay. If an intermediate node fails due to power loss, water damage, or signal obstruction, neighboring nodes expire the dead link and automatically reroute traffic through alternate paths to the USB-tethered Gateway and real-time command dashboard.
+
+### Key Capabilities
+
+* **Hybrid Self-Healing Routing:** Combines neighbor-table shortest-cost directed unicast for routine telemetry (`Type 1`/`Type 2`) with emergency controlled flooding (`targetHop = ALL`) for critical flood warnings and Manual SOS alerts (`Type 3`), protected by a `MAX_ROUTE_COST = 5` count-to-infinity cap and `MAX_HOP_COUNT = 5` TTL.
+* **Authenticated AES-128 GCM Security:** End-to-end encryption using hardware TRNG 96-bit nonces (`esp_fill_random`) and 16-byte authentication tags across `mbedtls` (ESP32) and `pycryptodome` (Python), immediately rejecting tampered or malformed frames.
+* **Non-Blocking Firmware Engine:** Replaces blocking `delay()` calls with a priority `millis()` TX queue (allowing `Type 3` SOS frames to preempt routine traffic), zero-allocation hex encoding/decoding, fixed-size crypto buffers, and cached DHT22 polling.
+* **Two-Tier GPS Persistence (RAM + NVS):** Stores the last valid NEO-6M fix in RAM and writes to ESP32 flash (`Preferences`) only on movement ≥ 40 m or every 15 minutes—preventing flash wear while tagging indoor/cached fixes honestly as `CACHED` instead of hardcoding fake coordinates.
+* **Hardwired USB Gateway & Resilient Backend:** Thread-safe Flask backend with a 30-second silent-drop USB auto-recovery loop, async `queue.Queue` CSV logger, gateway-aware 45-second failure diagnostics, stale-data wiping (`--`) on true node disconnects, and a protected 30-second Manual SOS alert lifecycle.
+
+---
+
+##  System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Field["Field Mesh Layer (433 MHz LoRa • AES-128 GCM)"]
+        N2["Node 2 (Field)<br/>ESP32 + Ra-02 + Sensors<br/>Cost: 2 → NextHop: Node_1"]
+        N1["Node 1 (Relay / Field)<br/>ESP32 + Ra-02 + Sensors<br/>Cost: 1 → NextHop: Gateway"]
+        N3["Node 3 (Backup Path)<br/>ESP32 + Ra-02 + Sensors<br/>Cost: 1 → NextHop: Gateway"]
+
+        N2 -- "Unicast / Emergency Flood" --> N1
+        N2 -. "Self-Healing Reroute<br/>(if Node_1 fails)" .-> N3
+    end
+
+    subgraph Base["Command Center (Offline-Capable)"]
+        GW["Gateway Node (Cost: 0)<br/>ESP32 + Ra-02 + OLED<br/>Decrypt & Deduplicate"]
+        PY["Flask Backend (app.py)<br/>Serial Watchdog • Thread Lock<br/>Async CSV Queue"]
+        UI["Web Dashboard (Leaflet.js)<br/>Live Map • Telemetry • Alerts"]
+        CSV[("UTU_Mesh_DataLog.csv")]
+
+        N1 --> GW
+        N3 --> GW
+        GW == "USB Serial (115200 baud)<br/>DATA|HEX|RSSI" ==> PY
+        PY --> UI
+        PY --> CSV
+    end
+```
+
+### Data & Security Pipeline
+
+```mermaid
+sequenceDiagram
+    participant Node as Field Node (ESP32)
+    participant Relay as Relay Node (ESP32)
+    participant GW as Gateway Node (ESP32)
+    participant App as Flask Server (app.py)
+
+    Node->>Node: Read Sensors & Cached GPS
+    Node->>Node: Encrypt (AES-128 GCM + 96-bit TRNG IV)
+    Node->>Relay: LoRa TX (433 MHz, SyncWord 0xF3)
+    Relay->>Relay: Verify Tag & Check 20-Entry msgID Ring Buffer
+    Relay->>Relay: Increment HopCost + Queue (50–200ms Jitter)
+    Relay->>GW: Re-Encrypted LoRa Relay
+    GW->>GW: Verify Tag & Deduplicate (No Echo Loop)
+    GW->>App: USB Serial ("DATA|<HEX>|RSSI:<dBm>")
+    App->>App: Decrypt + Update Locked State + Async CSV Queue
+```
+
+---
+
+##  Mesh Protocol & Routing
+
+All packets are pipe-delimited plaintext payloads encrypted with AES-128 GCM and formatted on the wire as `HEX(12B IV || 16B Auth Tag || Ciphertext)`:
+
+| Type | Name | Interval | Routing Mode | Payload Schema |
+| :---: | :--- | :---: | :--- | :--- |
+| **`0`** | Health Sync / Route | 10 s | 1-hop broadcast | `0\|msgID\|origin\|cost\|bat\|soil\|rain\|gpsStat` |
+| **`1`** | Heartbeat | 10 s (+150 ms) | Directed Unicast (`nextHopGW`) | `1\|msgID\|origin\|targetHop\|bat\|gpsCoords\|hopCost` |
+| **`2`** | Sensor Telemetry | 20 s (+5 s phase offset) | Directed Unicast (`nextHopGW`) | `2\|msgID\|origin\|targetHop\|temp\|soil\|rain\|gpsCoords\|hopCost` |
+| **`3`** | Emergency / SOS | Event-driven | Controlled Flood (`ALL`) | `3\|msgID\|origin\|ALL\|alertMsg\|soil\|rain\|hopCost` |
+
+### Self-Healing & Anti-Collision Mechanisms
+
+* **Neighbor Expiration:** Each field node maintains a 10-slot neighbor table fed by `Type 0` packets. Neighbors silent for **35 seconds** are purged and `myCostToGW` / `nextHopGW` immediately recalculate.
+* **Loop & Storm Prevention:** A 20-entry `recentMessages[]` ring buffer drops duplicate `msgID`s, `50–200 ms` hardware-random relay jitter avoids simultaneous re-transmission collisions, and a **5-second phase offset** (`lastSensorTime = 5000`) prevents Heartbeat and Telemetry windows from colliding.
+* **3-Tier Edge Threat Logic:**
+  * `Soil ≥ 80%` and `Rain ≥ 80%` → `EVACUATE: CRITICAL FLOOD`
+  * `Soil ≥ 50%` and `Rain ≥ 50%` → `WARNING: FLOOD RISK`
+  * `Soil > 60%` or `Rain > 60%` (single metric spike) → `WARNING: HIGH MOISTURE`
+  * Physical SOS Button → `MANUAL SOS: EVACUATE NOW` (locks out automated weather alerts for 20 s on-node and holds for 30 s on the dashboard).
+
+---
+
+##  Hardware & Pinout
+
+### Bill of Materials
+
+| Component | Role in System |
 | :--- | :--- |
-| **ESP32 Development Board** | Acts as the central controller for data acquisition, processing, and routing[cite: 7]. |
-| **Ai-Thinker Ra-02 LoRa Module** | Provides long-range, low-power wireless communication based on the SX1278 transceiver[cite: 7]. |
-| **NEO-6M GPS Module** | Supplies real-time latitude and longitude coordinates for node tracking[cite: 7]. |
-| **DHT22 Sensor** | Measures ambient temperature and relative humidity[cite: 7]. |
-| **Soil Moisture Sensor** | Detects excessive soil saturation to warn of potential landslides or floods[cite: 7]. |
-| **Rain Sensor** | Detects rainfall intensity to provide early flood warnings[cite: 7]. |
-| **Toggle Switch** | Serves as a manual Emergency SOS activation switch[cite: 7]. |
-| **I2C OLED Display Module** | Provides local visual output for sensor readings, network status, and alerts[cite: 7]. |
+| **ESP32 DevKit V1** | Main controller handling SPI/I2C/UART peripherals, AES-128 GCM crypto, routing, and NVS persistence. |
+| **Ai-Thinker Ra-02 (SX1278)** | 433 MHz long-range, low-power LoRa transceiver (`20 dBm` TX power). |
+| **NEO-6M GPS Module** | Satellite positioning providing 6-decimal-place coordinates (`HardwareSerial2`). |
+| **DHT22 Sensor** | Digital ambient temperature and humidity monitoring (cached every 20 s). |
+| **Soil Moisture & Rain Sensors** | Analog flood and landslide saturation sensing (12-bit ADC inputs). |
+| **0.96" SSD1306 OLED (I2C)** | Local diagnostic display (`0x3C`) showing Node ID, hop cost, RSSI/USB link, telemetry, and security alerts. |
+| **RGB Status LEDs + SOS Switch** | Visual status (`Green` TX, `Blue` RX, `Red` Alert) with 220 Ω resistors and hardware Emergency SOS trigger. |
 
-![Node Internals Overview](./Images/Image_6.jpeg)
-![Node Hardware Layout](./Images/Image_4.jpeg)
+### ESP32 Pin Mapping
 
----
-
-## Security and Local Monitoring
-
-The network integrates AES-128 encryption to prevent unauthorized access to the transmitted disaster telemetry[cite: 7]. The local I2C OLED screens on the field units display critical status updates, including packet rejection warnings if unauthenticated data is detected by the system[cite: 7].
-
-![OLED Security Alert](./Images/Image_3.jpeg)
-
----
-
-## Solar Power Supply System
-
-The system relies on a solar-powered energy unit designed for remote deployment[cite: 7]. The power stages are defined as follows:
-
-*   **Solar Panel:** A 5-6V, ~1W panel converts sunlight to DC[cite: 7].
-*   **Schottky Diode (1N5819):** Blocks reverse discharge with a forward voltage of $Vf \approx 0.3V$ and power loss of 1A = 0.3W[cite: 7].
-*   **TP4056 Li-ion Charger:** Charges the battery using a constant-current phase set by I = 1200/RPROG[cite: 7].
-*   **18650 Li-ion Cell:** A 3.7V battery with a voltage divider feeding the ESP32 calculated as VBAT = (analogRead(36)/4095.0) * 3.3 * 2[cite: 7].
-*   **MT3608 Boost Converter:** Steps up the discharging battery voltage to a stable 5.0V output for the system[cite: 7].
+| Peripheral | Module Pin | ESP32 GPIO | Bus / Notes |
+| :--- | :--- | :--- | :--- |
+| **Ra-02 LoRa** | `SCK` / `MISO` / `MOSI` | `18` / `19` / `23` | VSPI (`3.3V` power only) |
+| **Ra-02 LoRa** | `NSS` / `RST` / `DIO0` | `5` / `14` / `2` | Control & interrupt lines |
+| **SSD1306 OLED** | `SDA` / `SCL` | `21` / `22` | I2C (`0x3C`, `3.3V`) |
+| **NEO-6M GPS** | `TX` / `RX` | `16` / `17` | UART2 (`9600 baud`, `3.3V`) |
+| **DHT22** | `DATA` | `27` | Digital single-wire |
+| **Soil / Rain** | `AO` / `AO` | `34` / `35` | ADC1 input-only pins |
+| **RGB LEDs** | `R` / `G` / `B` | `32` / `33` / `25` | Via `220 Ω` series resistors |
+| **Manual SOS** | Switch / Button | `26` | `INPUT_PULLUP` to `GND` |
+| **Battery Monitor** | Voltage Divider *(Optional)* | `36` | `100 kΩ + 100 kΩ` to `BAT+`/`GND` (bypassed to `100%` on direct 5V/USB) |
 
 ---
 
-## Web Monitoring Dashboard
+##  Solar Power Supply System
 
-The gateway node feeds data to a centralized web application for disaster management authorities[cite: 7]. 
+```mermaid
+flowchart LR
+    SP["Solar Panel<br/>(5–6V, ~1W)"] --> BUCK["5V Pre-Regulator<br/>(Buck / Clamp)*"]
+    BUCK --> D["1N5819 Schottky<br/>(Reverse-Current Block)"]
+    D --> TP["TP4056 Charger<br/>(CC/CV Li-ion)"]
+    TP --> BAT["18650 Li-ion<br/>(3.7V / 4.2V max)"]
+    BAT --> BOOST["MT3608 Boost<br/>(Locked to 5.00V)"]
+    BOOST --> ESP["ESP32 5V Pin<br/>(+ Decoupling Caps)"]
+```
 
-*   **Mesh Topology Map:** Visualizes the geographical locations of active nodes using NEO-6M coordinates[cite: 7].
-*   **Network Telemetry:** Continuously displays live temperature, battery level, soil moisture, rainfall, and signal strength (RSSI) for each node[cite: 7].
-*   **Dijkstra Self-Healing Routing:** Automatically calculates alternative paths if a node fails and updates the dashboard[cite: 7].
-*   **AES-128 Encrypted Log:** Records all network events, heartbeat packets, routing changes, and manual SOS evacuation alerts[cite: 7].
-
-![Web Dashboard Interface](./Images/Image_5.jpeg)
+> **Hardware Engineering Note:** During outdoor field testing, direct sunlight caused unclamped solar panel voltages to climb above the TP4056 safe input range once the 18650 approached full charge (the 1N5819 only drops ~0.3 V and serves as reverse-current protection at night). Adding a **5 V buck pre-regulator** ahead of the TP4056 and decoupling capacitors across the output rail protects downstream 3.3 V peripherals during `20 dBm` LoRa TX bursts. For production builds, a dedicated solar MPPT charger IC (e.g., CN3791) is recommended.
 
 ---
 
-## Testing Workflow
+##  Security Architecture
 
-To ensure smooth operation and easier debugging, it is highly recommended to test each hardware component individually before deploying the full self-healing mesh network. The project repository is organized into specific test folders for this purpose.
+Every LoRa frame is authenticated and encrypted using **AES-128 GCM** with a shared 128-bit key, a 12-byte hardware-TRNG IV (`esp_fill_random`), and a 16-byte GMAC tag. Any corrupted packet, wrong key, or tampered payload fails tag verification before reaching the routing layer or backend—triggering `SEC: PACKET REJECTED` on the local OLED and a security alert in the Python logs.
 
-![Project Directory Structure](./Images/Image_6.jpeg)
+<div align="center">
+  <img src="./Images/Image_3.jpeg" alt="OLED Displaying SEC: PACKET REJECTED" width="520" />
+  <br />
+  <sub><b>Local Security Verification:</b> Gateway OLED rejecting an unauthenticated LoRa frame in real time.</sub>
+</div>
 
-### Phase 1: Individual Component Testing
-Before flashing the final mesh code, use the provided test directories to verify each module independently:
-*   **OLED Display:** Run the code in the `Oled_Display_Node_Test` folder to ensure the screen initializes properly and renders text over I2C.
-*   **GPS Module:** Use the `GPS_Node_Test` folder to confirm the NEO-6M module can successfully acquire a satellite lock and output valid coordinates.
-*   **LoRa Transceivers:** Use `Lora_Module_Test`, `ESP-32_Lora_Module_test`, `Sender_Node`, and `Recevier_Node` to verify basic point-to-point radio communication and signal strength between two ESP32 boards before introducing mesh routing logic.
+---
 
-### Phase 2: Full System Integration
-Once all individual hardware components are verified to be working correctly, you can proceed to flash the complete system code:
-1.  **Field Nodes:** Flash the sensor node firmware located in `Complete_Node_1_Test` and `Complete_Node_2_Test` to your field devices.
-2.  **Master Node:** Flash the gateway firmware from the `Gateway_Node_Test` folder to your central gateway board.
-3.  **Dashboard:** Launch the Python backend inside the `mesh_dashboard` folder to start the live web monitoring interface.
+##  Web Command Dashboard
+
+The Flask backend (`app.py`) bridges the USB-connected Gateway to a dark-mode Leaflet.js dashboard with live map markers, node telemetry cards, audio/voice alert notifications, failure diagnostics (`Power Failure`, `Flood Damage`, `GPS Hardware Failure`, `Signal Loss`, or `USB Link Severed`), and downloadable CSV event logs.
+
+<div align="center">
+  <img src="./Images/Image_5.jpeg" alt="Web Command Dashboard Interface" width="95%" />
+  <br />
+  <sub><b>Live Command Center:</b> Mesh Topology Map, Node Health Diagnostics, and AES-128 Encrypted Event Log.</sub>
+</div>
+
+### Backend API Endpoints
+
+| Method | Endpoint | Description |
+| :---: | :--- | :--- |
+| `GET` | `/` | Renders the live Leaflet.js monitoring dashboard (`templates/index.html`). |
+| `GET` | `/api/nodes` | Returns thread-safe JSON state for all discovered mesh nodes. |
+| `GET` | `/api/messages` | Returns the rolling 50-entry encrypted event and diagnostic log. |
+| `POST` | `/api/clear_alert/<node_id>` | Manually acknowledges and clears an active `MANUAL_SOS` or alert banner. |
+| `GET` | `/api/download_csv` | Downloads the asynchronously logged `UTU_Mesh_DataLog.csv` telemetry file. |
+
+---
+
+##  Getting Started
+
+### Prerequisites
+
+* **Arduino IDE** (with ESP32 Board Package installed) and libraries: `LoRa`, `Adafruit GFX`, `Adafruit SSD1306`, `TinyGPSPlus`, `DHT sensor library`.
+* **Python 3.9+** with `flask`, `pyserial`, and `pycryptodome`:
+
+```bash
+pip install flask pyserial pycryptodome
+```
+
+### Phase 1: Component-Level Verification
+
+Verify each hardware subsystem independently using the included test sketches before flashing the integrated mesh firmware:
+
+1. **OLED Display:** Flash `Oled_Display_Node_Test` to confirm I2C initialization on GPIO `21`/`22` (`0x3C`).
+2. **GPS Module:** Flash `GPS_Node_Test` to verify NEO-6M NMEA parsing on UART2 (`16`/`17`).
+3. **LoRa Radio:** Flash `Lora_Module_Test` / `ESP-32_Lora_Module_test` (`Sender_Node` + `Recevier_Node`) to validate 433 MHz point-to-point TX/RX and RSSI.
+
+### Phase 2: Full Mesh Deployment
+
+1. **Flash Field Nodes:** Open `Sensor_Nodes_Final.ino` (or `Complete_Node_1_Test` / `Complete_Node_2_Test`), set a unique `#define NODE_ID "Node_1"`, `"Node_2"`, etc., and upload to each field ESP32.
+2. **Flash Gateway Node:** Open `Gateway_Node_Final.ino` (or `Gateway_Node_Test`) and upload to the USB-tethered Gateway ESP32.
+3. **Launch the Dashboard:** Set your Gateway's USB COM port (default `COM25`) and start Flask inside `mesh_dashboard`:
+
+```bash
+# Windows PowerShell
+$env:MESH_SERIAL_PORT="COM25"
+python app.py
+```
+
+Open `http://localhost:5000` in your browser.
+
+---
+
+##  Repository Structure
+
+```text
+Self-Healing-Mesh-Radio-Network/
+├── Gateway_Node_Test/          # USB-only Gateway firmware (Gateway_Node_Final.ino)
+├── Complete_Node_1_Test/       # Field Sensor Node 1 firmware (Sensor_Nodes_Final.ino)
+├── Complete_Node_2_Test/       # Field Sensor Node 2 firmware
+├── mesh_dashboard/             # Python Flask backend (app.py) & Leaflet templates/
+├── Oled_Display_Node_Test/     # Standalone SSD1306 I2C test
+├── GPS_Node_Test/              # Standalone NEO-6M UART2 test
+├── Lora_Module_Test/           # Standalone Ra-02 SX1278 radio tests
+├── ESP-32_Lora_Module_test/    # Sender_Node & Recevier_Node RF pair tests
+└── Images/                     # Hardware prototypes, OLED alerts, and dashboard captures
+```
+
+---
+
+##  Hardware Gallery
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./Images/Image_1.jpeg" alt="Complete Hardware Setup" width="100%" />
+      <br />
+      <b>Complete Dual-Node Prototype &amp; Solar Unit</b>
+    </td>
+    <td align="center" width="50%">
+      <img src="./Images/image_2.jpeg" alt="Opened Gateway and Field Node" width="100%" />
+      <br />
+      <b>Field Node (Left) &amp; USB Gateway COM25 (Right)</b>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./Images/Image_6.jpeg" alt="Field Sensor Node Internals" width="100%" />
+      <br />
+      <b>Field Sensor Node Assembly (Sensors, GPS, Ra-02, OLED)</b>
+    </td>
+    <td align="center" width="50%">
+      <img src="./Images/Image_4.jpeg" alt="Gateway Node Internals" width="100%" />
+      <br />
+      <b>Gateway Node Enclosure (USB Serial Link + External Antenna)</b>
+    </td>
+  </tr>
+</table>
+
+---
+
+##  Team & Academic Context
+
+Developed as a B.Tech Final-Year Major Project (**Batch 2022–2026**) in Electronics & Communication Engineering at **THDC Institute of Hydropower Engineering and Technology (VMSB Uttarakhand Technical University)**.
+
+* **Kamal Kishor**
+* **Ashish Singh Airy**
+* **Subham Kothari**
